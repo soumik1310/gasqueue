@@ -18,7 +18,7 @@ router.get("/", async (req, res) => {
   }
 });
 
-// POST /api/alerts/run-now  -> run the check now for this supplier
+// POST /api/alerts/run-now  -> run the alert check now for this distributor
 router.post("/run-now", async (req, res) => {
   try {
     const created = await runAlertCheck(req.supplierId);
@@ -37,7 +37,7 @@ router.patch("/:id/read", async (req, res) => {
     const alert = await Alert.findOneAndUpdate(
       { _id: req.params.id, supplier: req.supplierId },
       { read: true },
-      { new: true }
+      { returnDocument: "after" }
     );
     if (!alert) {
       return res.status(404).json({ message: "Alert not found" });

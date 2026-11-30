@@ -4,9 +4,13 @@ import {
   TileLayer,
   CircleMarker,
   Polyline,
+  Popup,
   Tooltip,
   useMap,
 } from "react-leaflet";
+import Risk from "./Risk";
+import { dueText } from "../due";
+import { formatDate } from "../utils";
 
 const DEFAULT_CENTER = [26.9124, 75.7873]; // Jaipur
 
@@ -36,8 +40,67 @@ function FitBounds({ points }) {
   return null;
 }
 
-export default function MapView({ depot, households = [], route = null }) {
+// Zooms in on one household (used by "View on map")
+function FlyTo({ lat, lng }) {
+  const map = useMap();
+  useEffect(() => {
+    map.setView([lat, lng], 16);
+  }, [lat, lng, map]);
+  return null;
+}
+
+// The card that opens when a marker is clicked.
+// "s" is a plain object: { name, area, status, daysLeft, runoutDate, people, cylinderType, sequence? }
+function InfoPopup({ s, done, busy, onMarkDelivered }) {
+  return (
+    <Popup>
+      <div className="map-pop">
+        <div className="map-pop-name">
+          {s.sequence ? `${s.sequence}. ` : ""}
+          {s.name}
+        </div>
+        <div className="map-pop-area">{s.area || "No area"}</div>
+        <div className="map-pop-row">
+          <Risk status={s.status} pill />
+        </div>
+        <div className="map-pop-row">
+          {dueText(s.daysLeft)}
+          {s.runoutDate ? ` · ${formatDate(s.runoutDate)}` : ""}
+        </div>
+        <div className="map-pop-row">
+          {s.people} people · {s.cylinderType === "commercial_19kg" ? "Commercial 19 kg" : "Domestic 14.2 kg"}
+        </div>
+
+        {onMarkDelivered &&
+          (done ? (
+            <div className="map-pop-done">✓ Delivered today</div>
+          ) : (
+            <button
+              className="btn btn-dark map-pop-btn"
+              disabled={busy}
+              onClick={() => onMarkDelivered(s)}
+            >
+              Mark delivered
+            </button>
+          ))}
+      </div>
+    </Popup>
+  );
+}
+
+export default function MapView({
+  depot,
+  households = [],
+  route = null,
+  focusId = null,
+  doneIds = [], // route stops already delivered today
+  onMarkDelivered = null, // (stop) => void, only passed on the Routes page
+  busy = false,
+}) {
   const center = depot ? [depot.lat, depot.lng] : DEFAULT_CENTER;
+
+  // the household to zoom to, if focusId matches one
+  const focused = focusId ? households.find((h) => h._id === focusId) : null;
 
   // depot -> stops in order -> depot, as a list of [lat, lng]
   const path = useMemo(() => {
@@ -55,6 +118,8 @@ export default function MapView({ depot, households = [], route = null }) {
         />
         <Recenter lat={center[0]} lng={center[1]} />
         <FitBounds points={path} />
+        {/* must come after Recenter so its zoom wins */}
+        {focused && <FlyTo lat={focused.location.lat} lng={focused.location.lng} />}
 
         {path ? (
           <>
@@ -72,27 +137,48 @@ export default function MapView({ depot, households = [], route = null }) {
                 <Tooltip permanent direction="center" className="seq-tip">
                   {s.sequence}
                 </Tooltip>
+                <InfoPopup
+                  s={s}
+                  done={doneIds.includes(s.id)}
+                  busy={busy}
+                  onMarkDelivered={onMarkDelivered}
+                />
               </CircleMarker>
             ))}
           </>
         ) : (
-          households.map((h) => (
-            <CircleMarker
-              key={h._id}
-              center={[h.location.lat, h.location.lng]}
-              radius={8}
-              pathOptions={{
-                color: "#fff",
-                weight: 1.5,
-                fillColor: COLORS[h.prediction.status],
-                fillOpacity: 1,
-              }}
-            >
-              <Tooltip>
-                {h.name} · {h.prediction.status}
-              </Tooltip>
-            </CircleMarker>
-          ))
+          households.map((h) => {
+            const isFocus = h._id === focusId;
+            return (
+              <CircleMarker
+                // key changes for the focused marker so its tooltip re-mounts as permanent
+                key={isFocus ? `${h._id}-focus` : h._id}
+                center={[h.location.lat, h.location.lng]}
+                radius={isFocus ? 12 : 8}
+                pathOptions={{
+                  color: isFocus ? "#111827" : "#fff",
+                  weight: isFocus ? 3 : 1.5,
+                  fillColor: COLORS[h.prediction.status],
+                  fillOpacity: 1,
+                }}
+              >
+                <Tooltip permanent={isFocus}>
+                  {h.name} · {h.prediction.status}
+                </Tooltip>
+                <InfoPopup
+                  s={{
+                    name: h.name,
+                    area: h.area,
+                    status: h.prediction.status,
+                    daysLeft: h.prediction.daysLeft,
+                    runoutDate: h.prediction.runoutDate,
+                    people: h.people,
+                    cylinderType: h.cylinderType,
+                  }}
+                />
+              </CircleMarker>
+            );
+          })
         )}
 
         {depot && (

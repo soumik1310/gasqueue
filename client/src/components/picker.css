@@ -1,33 +1,151 @@
-.modal .picker-search {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-.modal .picker-search input {
-  flex: 1;
-  width: auto;
-  min-width: 0;
+/* the stop picker window (named stops-* so it never clashes with the map picker in modal.css) */
+.modal.stop-modal {
+  max-width: 640px;
 }
 
-.picker-results {
-  list-style: none;
-  max-height: 160px;
-  overflow: auto;
-  margin-bottom: 6px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: #fff;
+.modal .stops-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
 }
-.picker-results button {
-  display: block;
+
+.modal .stops-tools select {
+  width: auto;
+  padding: 7px 8px;
+}
+
+.modal label.stops-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 0 auto;
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.modal .stops-check input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+
+.modal .stops-search {
   width: 100%;
-  text-align: left;
+  margin-bottom: 8px;
   padding: 8px 10px;
-  border: none;
-  border-bottom: 1px solid var(--border);
-  background: #fff;
-  font-size: 12px;
 }
-.picker-results button:hover {
-  background: var(--bg);
+
+.stops-list {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.modal label.pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 14px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.modal label.pick-row:last-child {
+  border-bottom: none;
+}
+
+.modal label.pick-row:hover {
+  background: #f9fafb;
+}
+
+.modal .pick-row input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+
+.pick-main {
+  flex: 1;
+  min-width: 0;
+}/* the stop picker window (named stops-* so it never clashes with the map picker in modal.css) */
+.modal.stop-modal {
+  max-width: 640px;
+}
+
+.modal .stops-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+
+.modal .stops-tools select {
+  width: auto;
+  padding: 7px 8px;
+}
+
+.modal label.stops-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 0 auto;
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.modal .stops-check input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+
+.modal .stops-search {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+}
+
+.stops-list {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.modal label.pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 12px;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 14px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.modal label.pick-row:last-child {
+  border-bottom: none;
+}
+
+.modal label.pick-row:hover {
+  background: #f9fafb;
+}
+
+.modal .pick-row input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+
+.pick-main {
+  flex: 1;
+  min-width: 0;
 }

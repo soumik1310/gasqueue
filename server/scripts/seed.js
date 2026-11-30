@@ -4,16 +4,23 @@ import dotenv from "dotenv";
 import Supplier from "../models/supplier.js";
 import Household from "../models/household.js";
 import Alert from "../models/alert.js";
+import Customer from "../models/customer.js";
+import Request from "../models/request.js";
 
 dotenv.config();
 
 const DEMO_EMAIL = "demo@gasqueue.app";
 const DEMO_PASSWORD = "demo1234";
+const CUSTOMER_PASSWORD = "customer123";
 const DEPOT = { lat: 26.9124, lng: 75.7873 }; // Jaipur
 
 // "daysAgo(30)" = the date 30 days before today
 const daysAgo = (n) => new Date(Date.now() - n * 86400000);
 const refills = (list) => list.map((n) => ({ date: daysAgo(n) }));
+
+// today's calendar date in India, as midnight UTC of that date
+const todayIST = () =>
+  new Date(`${new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)}T00:00:00Z`);
 
 const HOUSEHOLDS = [
   // ---------- Overdue ----------
@@ -70,32 +77,70 @@ const HOUSEHOLDS = [
     location: { lat: 26.904, lng: 75.765 }, refills: [] },
 ];
 
+// demo customer logins: [household name, email, person's name]
+const CUSTOMERS = [
+  ["Gupta Family", "gupta@gasqueue.app", "Riya Gupta"], // request button OPEN
+  ["Lakeside Villa", "lakeside@gasqueue.app", "Arun Lakeside"], // request button LOCKED
+  ["Sharma Residence", "sharma@gasqueue.app", "Neha Sharma"], // delivery scheduled today
+];
+
 async function seed() {
   await mongoose.connect(process.env.MONGO_URI);
 
   let supplier = await Supplier.findOne({ email: DEMO_EMAIL });
+  const settings = {
+    alertLeadDays: 5,
+    vehicleCapacity: 40,
+    depot: DEPOT,
+    phone: "+91 98765 43210",
+  };
 
   if (supplier) {
     // keep the account (so you stay logged in) and reset its data
     await Household.deleteMany({ supplier: supplier._id });
     await Alert.deleteMany({ supplier: supplier._id });
-    supplier.settings = { alertLeadDays: 5, vehicleCapacity: 40, depot: DEPOT };
+    await Customer.deleteMany({ supplier: supplier._id });
+    await Request.deleteMany({ supplier: supplier._id });
+    supplier.settings = settings;
     await supplier.save();
   } else {
     supplier = await Supplier.create({
       name: "Demo Distributor",
       email: DEMO_EMAIL,
       password: await bcrypt.hash(DEMO_PASSWORD, 10),
-      settings: { alertLeadDays: 5, vehicleCapacity: 40, depot: DEPOT },
+      settings,
     });
   }
 
-  await Household.insertMany(
+  const households = await Household.insertMany(
     HOUSEHOLDS.map((h) => ({ ...h, supplier: supplier._id }))
   );
+  const byName = Object.fromEntries(households.map((h) => [h.name, h]));
 
-  console.log(`Seeded ${HOUSEHOLDS.length} households.`);
-  console.log(`Login: ${DEMO_EMAIL} / ${DEMO_PASSWORD}`);
+  const hash = await bcrypt.hash(CUSTOMER_PASSWORD, 10);
+  const customers = {};
+  for (const [householdName, email, name] of CUSTOMERS) {
+    customers[householdName] = await Customer.create({
+      supplier: supplier._id,
+      household: byName[householdName]._id,
+      name,
+      email,
+      password: hash,
+    });
+  }
+
+  // Sharma already has a delivery scheduled for today
+  await Request.create({
+    supplier: supplier._id,
+    household: byName["Sharma Residence"]._id,
+    customer: customers["Sharma Residence"]._id,
+    status: "scheduled",
+    scheduledFor: todayIST(),
+  });
+
+  console.log(`Seeded ${households.length} households and ${CUSTOMERS.length} customer logins.`);
+  console.log(`Owner:    ${DEMO_EMAIL} / ${DEMO_PASSWORD}`);
+  console.log(`Customer: gupta@gasqueue.app (or lakeside@ / sharma@) / ${CUSTOMER_PASSWORD}`);
   await mongoose.disconnect();
 }
 

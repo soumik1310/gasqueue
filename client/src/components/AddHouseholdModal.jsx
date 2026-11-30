@@ -9,6 +9,7 @@ export default function AddHouseholdModal({ center, onClose, onSaved }) {
   const [form, setForm] = useState({
     name: "",
     area: "",
+    email: "",
     people: "4",
     cylinderType: "domestic_14_2kg",
     expectedCycleDays: "",
@@ -38,6 +39,7 @@ export default function AddHouseholdModal({ center, onClose, onSaved }) {
       location,
       refills: dates.filter(Boolean),
     };
+    if (form.email.trim()) body.email = form.email.trim();
     if (form.expectedCycleDays) body.expectedCycleDays = Number(form.expectedCycleDays);
 
     try {
@@ -57,6 +59,16 @@ export default function AddHouseholdModal({ center, onClose, onSaved }) {
         <form onSubmit={submit}>
           <label htmlFor="name">Name</label>
           <input id="name" name="name" value={form.name} onChange={update} required />
+
+          <label htmlFor="email">Customer email (optional, for reminders)</label>
+          <input
+            id="email"
+            name="email"
+            type="email"
+            placeholder="customer@example.com"
+            value={form.email}
+            onChange={update}
+          />
 
           <div className="form-row">
             <div>

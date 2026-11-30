@@ -1,0 +1,49 @@
+.about {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 24px 16px 48px;
+}
+.about h1 {
+  font-size: 22px;
+  margin: 8px 0 4px;
+}
+.about h2 {
+  font-size: 16px;
+  margin: 24px 0 8px;
+}
+.about p,
+.about li {
+  line-height: 1.55;
+  color: #334155;
+}
+.about ol {
+  padding-left: 20px;
+}
+.about-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.about-card h3 {
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+.about-days {
+  font-size: 22px;
+  font-weight: 700;
+}
+.about a {
+  color: var(--blue);
+}
+.est {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: var(--due-soon);
+  font-size: 11px;
+  font-weight: 700;
+}

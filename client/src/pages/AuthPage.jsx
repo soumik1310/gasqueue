@@ -25,7 +25,7 @@ export default function AuthPage() {
     try {
       if (isLogin) await login(form.email, form.password);
       else await register(form.name, form.email, form.password);
-      // on success the route guard redirects to the dashboard
+      // on success the app sends you to the dashboard
     } catch (err) {
       setError(err.response?.data?.message || "Cannot reach the server");
     } finally {
@@ -37,9 +37,9 @@ export default function AuthPage() {
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand">
-          <div className="auth-logo">G</div>
           <div className="auth-title">GasQueue</div>
         </div>
+
         <p className="auth-sub">
           {isLogin ? "Log in to your distributor account" : "Create your distributor account"}
         </p>
@@ -79,7 +79,7 @@ export default function AuthPage() {
             {isLogin ? "Create an account" : "Log in"}
           </button>
         </div>
-        <div className="auth-hint">Demo: demo@gasqueue.app / demo1234 (after npm run seed)</div>
+        <div className="auth-hint">Demo: demo@gasqueue.app / demo1234</div>
       </div>
     </div>
   );

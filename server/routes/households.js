@@ -1,7 +1,9 @@
 import express from "express";
 import mongoose from "mongoose";
 import Household from "../models/household.js";
+import Supplier from "../models/supplier.js";
 import { predictRunout } from "../services/prediction.js";
+import { sendRefillEmail } from "../services/email.js";
 
 const router = express.Router();
 
@@ -16,12 +18,28 @@ const STATUS_FILTERS = {
 const EDITABLE = [
   "name",
   "area",
+  "email",
   "people",
   "cylinderType",
   "location",
   "expectedCycleDays",
   "alertLeadDays",
 ];
+
+// sends the "refill recorded" email in the background; a failure is only logged
+const notifyRefill = async (household, supplierId, date) => {
+  try {
+    const supplier = await Supplier.findById(supplierId).select("name settings.phone");
+    await sendRefillEmail({
+      household,
+      supplier,
+      date,
+      nextRunout: predictRunout(household).runoutDate,
+    });
+  } catch (err) {
+    console.error("Refill email failed:", err.message);
+  }
+};
 
 const withPrediction = (household) => ({
   ...household.toObject(),
@@ -53,7 +71,7 @@ const handleError = (err, res) => {
   res.status(500).json({ message: "Server error" });
 };
 
-// GET /api/households?status=urgent
+// GET /api/households?status=urgent gets the house with their status in ascending order
 router.get("/", async (req, res) => {
   try {
     let wanted;
@@ -116,8 +134,10 @@ router.post("/", async (req, res) => {
   try {
     const data = pick(req.body, EDITABLE);
 
-    // optional: past refill dates, e.g. ["2026-08-18", "2026-10-01"]
-    const refills = (req.body.refills || []).map((d) => ({ date: new Date(d) }));
+    // optional: past refill dates sent as strings, e.g. ["2026-08-18", "2026-10-01"]
+    const rawDates = Array.isArray(req.body.refills) ? req.body.refills : [];
+    const refills = rawDates.map((d) => ({ date: new Date(d) }));
+
     if (refills.some((r) => isNaN(r.date))) {
       return res.status(400).json({ message: "Invalid refill date" });
     }
@@ -155,7 +175,7 @@ router.put("/:id", checkId, async (req, res) => {
     const household = await Household.findOneAndUpdate(
       { _id: req.params.id, supplier: req.supplierId },
       { $set: pick(req.body, EDITABLE) },
-      { new: true, runValidators: true }
+      { returnDocument: "after", runValidators: true }
     );
     if (!household) {
       return res.status(404).json({ message: "Household not found" });
@@ -213,6 +233,9 @@ router.post("/:id/refills", checkId, async (req, res) => {
     household.refills.push({ date });
     household.alertedForCycle = false; // a new cycle starts, so alerts can fire again
     await household.save();
+
+    // tell the customer, if we have their email (runs in the background)
+    if (household.email) notifyRefill(household, req.supplierId, date);
 
     res.status(201).json(household);
   } catch (err) {

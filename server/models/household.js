@@ -30,6 +30,13 @@ const householdSchema = new mongoose.Schema(
       trim: true,
     },
 
+    email: {
+      type: String, // the customer's email, for reminder and refill emails (optional)
+      trim: true,
+      lowercase: true,
+      match: [/^\S+@\S+\.\S+$/, "Enter a valid email address"],
+    },
+
     people: {
       type: Number,
       required: true,
