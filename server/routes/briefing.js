@@ -2,12 +2,12 @@ import express from "express";
 import Supplier from "../models/supplier.js";
 import Household from "../models/household.js";
 import Alert from "../models/alert.js";
-import { buildFacts, generateBriefing } from "../services/briefing.js";
+import { buildInput, generateBriefing } from "../services/briefing.js";
 import { planStock } from "../services/stock.js";
 
 const router = express.Router();
 
-// GET /api/briefing  -> { text, source, stock }
+// GET /api/briefing  -> { text, source }
 router.get("/", async (req, res) => {
   try {
     const [supplier, households, unreadAlerts] = await Promise.all([
@@ -19,10 +19,16 @@ router.get("/", async (req, res) => {
       return res.status(404).json({ message: "Supplier not found" });
     }
 
-    const facts = buildFacts({ households, settings: supplier.settings, unreadAlerts });
-    const { text, source } = await generateBriefing(String(req.supplierId), facts);
+    const input = buildInput({ households, settings: supplier.settings, unreadAlerts });
 
-    res.json({ text, source, stock: facts.stock });
+    try {
+      const { text, source } = await generateBriefing(String(req.supplierId), input);
+      res.json({ text, source });
+    } catch (err) {
+      // the AI is a separate service, so a failure here is a 502, not our server's fault
+      console.error("Briefing AI failed:", err.message);
+      res.status(502).json({ message: "Could not write the briefing. Try again." });
+    }
   } catch (err) {
     console.error("Briefing error:", err.message);
     res.status(500).json({ message: "Server error" });

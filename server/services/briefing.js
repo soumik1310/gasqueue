@@ -1,138 +1,82 @@
 import crypto from "crypto";
 import { predictRunout } from "./prediction.js";
-import { planStock } from "./stock.js";
 import { askGroq } from "./ai.js";
 
-const keys = {
-  Overdue: "overdue",
-  Urgent: "urgent",
-  "Due Soon": "dueSoon",
-  Safe: "safe",
-  "No data": "noData",
-};
+const HORIZON_DAYS = 7;
 
-// 1. The facts: everything is counted by our own code, never by the AI
-export function buildFacts({ households, settings, unreadAlerts = 0, now = new Date() }) {
-  const counts = { overdue: 0, urgent: 0, dueSoon: 0, safe: 0, noData: 0 };
-  const late = [];
-  const areas = {};
+const typeKey = (h) => (h.cylinderType === "commercial_19kg" ? "commercial" : "domestic");
+const stockOf = (value) => (Number.isInteger(value) ? value : null);
 
-  for (const h of households) {
-    const p = predictRunout(h, now);
-    counts[keys[p.status]]++;
-    if (p.status === "Overdue") late.push({ name: h.name, daysOverdue: -p.daysLeft });
-    if (["Overdue", "Urgent", "Due Soon"].includes(p.status) && h.area) {
-      areas[h.area] = (areas[h.area] || 0) + 1;
-    }
-  }
-
-  late.sort((a, b) => b.daysOverdue - a.daysOverdue);
-  const top = Object.entries(areas).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
-
+// 1. The data the AI works from.
+// Our prediction engine gives each household its status and days left.
+// The AI does the counting and the stock maths on top of that.
+export function buildInput({ households, settings, unreadAlerts = 0, now = new Date() }) {
   return {
-    date: new Date(now.getTime() + 5.5 * 3600000).toLocaleDateString("en-IN", {
+    today: new Date(now.getTime() + 5.5 * 3600000).toLocaleDateString("en-IN", {
       timeZone: "UTC",
       weekday: "short",
       day: "numeric",
       month: "short",
     }),
-    totalHouseholds: households.length,
-    counts,
-    actionNeeded: counts.overdue + counts.urgent + counts.dueSoon,
-    mostOverdue: late.slice(0, 3),
-    busiestArea: top ? { name: top[0], count: top[1] } : null,
+    horizonDays: HORIZON_DAYS,
     unreadAlerts,
-    stock: planStock(households, settings, now),
+    stock: {
+      domestic: stockOf(settings?.stockDomestic),
+      commercial: stockOf(settings?.stockCommercial),
+    },
+    households: households.map((h) => {
+      const p = predictRunout(h, now);
+      return {
+        name: h.name,
+        area: h.area || null,
+        type: typeKey(h),
+        status: p.status,
+        daysLeft: p.daysLeft,
+      };
+    }),
   };
 }
 
-// 2. The plain-text version, used when the AI is off, down, or says something odd
-const stockSentence = (s) => {
-  const { need, have, short } = s;
-  if (need.total === 0) {
-    return `No cylinders are expected to be needed in the next ${s.horizonDays} days.`;
-  }
-  let t = `Next ${s.horizonDays} days: about ${need.domestic} domestic and ${need.commercial} commercial cylinders needed`;
-  t += s.busiestDay ? `, busiest on ${s.busiestDay.label} (${s.busiestDay.count}).` : ".";
-
-  const lacking = [];
-  if (short.domestic > 0) lacking.push(`${short.domestic} domestic`);
-  if (short.commercial > 0) lacking.push(`${short.commercial} commercial`);
-  const unknown =
-    (have.domestic === null && need.domestic > 0) || (have.commercial === null && need.commercial > 0);
-
-  if (lacking.length) t += ` You are short by ${lacking.join(" and ")}.`;
-  if (unknown) t += " Set your cylinder stock in Settings to check coverage.";
-  if (!lacking.length && !unknown) t += " Your stock covers it.";
-  return t;
-};
-
-export function templateText(f) {
-  const parts = [
-    `Good morning! ${f.actionNeeded} of ${f.totalHouseholds} households need action: ${f.counts.overdue} overdue, ${f.counts.urgent} urgent, ${f.counts.dueSoon} due soon.`,
-  ];
-  if (f.mostOverdue.length) {
-    parts.push(
-      `Furthest behind: ${f.mostOverdue.map((m) => `${m.name} (${m.daysOverdue} day(s))`).join(", ")}.`
-    );
-  }
-  if (f.busiestArea) {
-    parts.push(`${f.busiestArea.name} has the most pending deliveries (${f.busiestArea.count}).`);
-  }
-  parts.push(stockSentence(f.stock));
-  if (f.unreadAlerts) parts.push(`You have ${f.unreadAlerts} unread alert(s).`);
-  return parts.join(" ");
-}
-
-// 3. The AI version: it only words the facts. Any number it uses must exist in the facts.
+// 2. The instructions: what to calculate and how to write it up
 const SYSTEM = `You write a short morning briefing for an LPG gas cylinder distributor in India.
+You are given JSON with every household's status and days left. Work out the numbers yourself, carefully, using only that JSON:
+1. Count the households in each status (Overdue, Urgent, Due Soon, Safe, No data) using each household's "status" field.
+2. "Need action" means Overdue + Urgent + Due Soon. Say how many of the total need action.
+3. Find the 3 most overdue households (lowest daysLeft, below 0). Give each one's name and how many days overdue it is (its daysLeft without the minus sign).
+4. Find the area with the most households that need action.
+5. Cylinders needed in the next "horizonDays" days: every household whose daysLeft is a number and at most horizonDays needs one cylinder, and that includes overdue ones (negative daysLeft). Households with a null daysLeft are not counted. Count domestic and commercial separately and compare each with "stock". If a stock value is null, say to set the stock in Settings. Otherwise say whether the stock covers the need, or by how many it falls short.
+6. If unreadAlerts is more than 0, mention it.
 Rules:
-- Use ONLY the facts in the JSON the user sends. Never invent names, areas, numbers or causes.
-- Copy numbers exactly as given. Never add, subtract, round or estimate a number.
-- 3 to 4 sentences of plain text. No markdown, no lists, no emojis.
-- Start with "Good morning!". Say who or where to start with, and mention the busiest area if one is given.
-- If stock numbers are given, say clearly whether the stock covers the next 7 days or is short, and by how much. If the stock values are null, say to set the stock in Settings.`;
+- Never invent names, areas or numbers. Recount before you answer.
+- Plain text only: 3 to 5 sentences, no markdown, no lists, no emojis.
+- Start with "Good morning!".`;
 
-const numbersIn = (s) => new Set(String(s).match(/\d+/g) ?? []);
-
-export function looksSafe(text, facts) {
-  if (!text || text.length > 800) return false;
-  const allowed = numbersIn(JSON.stringify(facts));
-  for (const n of numbersIn(text)) {
-    if (!allowed.has(n)) return false;
-  }
-  return true;
-}
-
-// The text is cached per distributor, so a page refresh does not call the AI again.
-// It is rewritten only when the facts change (a refill logged, stock edited, a new day).
+// 3. The text is cached per distributor, so asking again with the same data does not call the AI again.
 const cache = new Map();
-const FALLBACK_MINUTES = 5;
 
-export async function generateBriefing(key, facts) {
-  const hash = crypto.createHash("sha1").update(JSON.stringify(facts)).digest("hex");
-  const hit = cache.get(key);
-  if (
-    hit &&
-    hit.hash === hash &&
-    (hit.source === "ai" || Date.now() - hit.at < FALLBACK_MINUTES * 60000)
-  ) {
-    return { text: hit.text, source: hit.source };
+export async function generateBriefing(key, input) {
+  const hash = crypto.createHash("sha1").update(JSON.stringify(input)).digest("hex");
+  const hit = cache.get(key);//// hit = { hash: "3f5a9c…", text: "Good morning! …" }
+  if (hit && hit.hash === hash) return { text: hit.text, source: "ai" };
+  /*FOR EVERY REQUEST--
+  1)Hash the new input.
+  2)Find the entry by distributor id: cache.get(key).
+  3)Compare the stored hash with the new hash.
+  4)If they match, return the stored text. If not, call the AI and overwrite the entry.*/
+
+  const raw = await askGroq({
+    system: SYSTEM,
+    user: JSON.stringify(input),
+    maxTokens: 400,
+    temperature: 0, // counting needs the most predictable answer
+    timeoutMs: 15000, // the AI reads every household, so allow more time
+  });
+
+  const text = raw.replace(/[*`#]/g, "").trim();
+  if (!text || text.length > 900) {
+    throw new Error("AI returned an unusable briefing");
   }
 
-  let result = { text: templateText(facts), source: "template" };
-
-  if (process.env.GROQ_API_KEY) {
-    try {
-      const raw = await askGroq({ system: SYSTEM, user: JSON.stringify(facts) });
-      const text = raw.replace(/[*`#]/g, "").trim();
-      if (looksSafe(text, facts)) result = { text, source: "ai" };
-      else console.error("Briefing: AI text rejected (it used numbers that are not in the facts)");
-    } catch (err) {
-      console.error("Briefing AI failed:", err.message);
-    }
-  }
-
-  cache.set(key, { hash, ...result, at: Date.now() });
-  return result;
+  cache.set(key, { hash, text });
+  return { text, source: "ai" };
 }

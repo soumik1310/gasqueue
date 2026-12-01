@@ -26,7 +26,7 @@ const EDITABLE = [
   "alertLeadDays",
 ];
 
-// sends the "refill recorded" email in the background; a failure is only logged
+// preparing the data which the emailing functionality gonna use
 const notifyRefill = async (household, supplierId, date) => {
   try {
     const supplier = await Supplier.findById(supplierId).select("name settings.phone");
@@ -48,7 +48,7 @@ const withPrediction = (household) => ({
 
 const sortKey = (h) => h.prediction.daysLeft ?? Number.MAX_SAFE_INTEGER;
 
-const pick = (obj, keys) => {//choose whats there in the url from the list of editables only
+const pick = (obj, keys) => {//choose whats there in the req.body from the list of editables only
   const result = {};
   for (const k of keys) {
     if (obj[k] !== undefined) {
@@ -132,7 +132,7 @@ router.get("/summary", async (req, res) => {
 // POST /api/households
 router.post("/", async (req, res) => {
   try {
-    const data = pick(req.body, EDITABLE);
+    const data = pick(req.body, EDITABLE);//keeeps only the whitelisted datas 
 
     // optional: past refill dates sent as strings, e.g. ["2026-08-18", "2026-10-01"]
     const rawDates = Array.isArray(req.body.refills) ? req.body.refills : [];
@@ -202,7 +202,7 @@ router.delete("/:id", checkId, async (req, res) => {
   }
 });
 
-// POST /api/households/:id/refills
+// POST /api/households/:id/refills-its when the supplier logs in for the refil when it does it sets the date to the proper format then check if the refil date is not today if its then 409 otherwise push the refil date to households.refills so that it goes to the refil history and then alerted for cycle as false as in ALERT.js we take those who has  it set to false right
 router.post("/:id/refills", checkId, async (req, res) => {
   try {
     const date = req.body.date ? new Date(req.body.date) : new Date();

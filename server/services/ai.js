@@ -1,8 +1,14 @@
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 
 // Sends one question to Groq and returns the reply text. Throws on any failure,
-// so the caller can fall back to plain text.
-export async function askGroq({ system, user, maxTokens = 300 }) {
+// so the caller can decide what to do.
+export async function askGroq({
+  system,
+  user,
+  maxTokens = 300,
+  temperature = 0.3,
+  timeoutMs = 8000,
+}) {
   if (!process.env.GROQ_API_KEY) {
     throw new Error("AI is not set up (GROQ_API_KEY is missing)");
   }
@@ -19,10 +25,10 @@ export async function askGroq({ system, user, maxTokens = 300 }) {
         { role: "system", content: system },
         { role: "user", content: user },
       ],
-      temperature: 0.3,
+      temperature,
       max_tokens: maxTokens,
     }),
-    signal: AbortSignal.timeout(8000), // give up after 8 seconds
+    signal: AbortSignal.timeout(timeoutMs), // give up after this long
   });
 
   if (!res.ok) {

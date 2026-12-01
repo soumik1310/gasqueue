@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { planStock } from "../services/stock.js";
-import { buildFacts, templateText } from "../services/briefing.js";
 
 const DAY = 86400000;
 const NOW = new Date("2026-11-25T04:00:00Z"); // Wed 25 Nov 2026, morning in India
@@ -49,23 +48,4 @@ test("a stock of 0 is a real value, not 'not set'", () => {
   const plan = planStock(households, { stockDomestic: 0 }, NOW);
   assert.equal(plan.have.domestic, 0);
   assert.equal(plan.short.domestic, 2);
-});
-
-test("facts: counts, most overdue and busiest area", () => {
-  const f = buildFacts({ households, settings: {}, unreadAlerts: 2, now: NOW });
-  assert.equal(f.totalHouseholds, 5);
-  assert.equal(f.actionNeeded, 3);
-  assert.equal(f.counts.overdue, 1);
-  assert.deepEqual(f.mostOverdue, [{ name: "Sharma", daysOverdue: 5 }]);
-  assert.deepEqual(f.busiestArea, { name: "Vaishali", count: 2 });
-  assert.equal(f.unreadAlerts, 2);
-});
-
-test("plain-text briefing mentions the shortfall, or asks to set stock", () => {
-  const short = templateText(buildFacts({ households, settings: { stockDomestic: 1, stockCommercial: 5 }, now: NOW }));
-  assert.match(short, /short by 1 domestic/);
-  const unset = templateText(buildFacts({ households, settings: {}, now: NOW }));
-  assert.match(unset, /Set your cylinder stock in Settings/);
-  const covered = templateText(buildFacts({ households, settings: { stockDomestic: 9, stockCommercial: 9 }, now: NOW }));
-  assert.match(covered, /Your stock covers it/);
 });
