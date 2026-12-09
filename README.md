@@ -2,9 +2,6 @@
 
 A MERN web app for LPG cylinder distributors. It predicts when each household will run out of gas, alerts the distributor (and the customer) before it happens, plans the shortest delivery route, and writes a daily AI briefing.
 
-<!-- Add a screenshot or GIF here: ![GasQueue dashboard](docs/dashboard.png) -->
-<!-- Live demo: https://your-deployed-url -->
-
 ## The problem
 
 Small LPG distributors track refills in notebooks. They find out a household is out of gas when the customer calls, and they drive deliveries in whatever order the calls came in. GasQueue replaces that with predictions, early alerts, and optimised routes.
@@ -13,10 +10,11 @@ Small LPG distributors track refills in notebooks. They find out a household is 
 
 - **Run-out prediction** — estimates each household's next refill date and labels it Overdue, Urgent, Due Soon, Safe, or No data.
 - **Daily alerts** — a scheduled job creates an in-app alert when a household enters its alert window, and emails the customer a reminder if their email is on file.
-- **Route planning** — pick up to 30 households and get a depot-to-depot delivery order, with the distance saved compared to going by urgency order.
-- **Stock planning** — counts the cylinders needed in the next 7 days (domestic and commercial separately) and checks them against current stock.
+- **Two-step refill flow** — "Mark refill today" confirms the order and puts the household on today's route. "Mark as refilled" records the refill only after delivery, so the prediction never learns from a delivery that didn't happen. An unfinished plan expires at midnight and the household goes back in the queue.
+- **Route planning** — today's route is built from the households marked for delivery (up to 30). It gives a depot-to-depot order with road distance, drive time, and the distance saved compared to going by urgency order. Drivers mark each stop delivered from the route.
+- **Stock planning** — counts the cylinders needed in the next 7 days (domestic and commercial separately) and checks them against current stock. Stock goes down automatically with every delivered refill.
 - **AI morning briefing** — a short plain-text summary of who is overdue, which area needs the most attention, and whether stock covers the week.
-- **Household management** — add, edit and delete households with a map location picker, log refills, and set per-household alert lead times.
+- **Household management** — add and delete households with a map location picker, and set per-household alert lead times. Household names are unique per distributor.
 - **Per-distributor accounts** — JWT auth in an httpOnly cookie; every query is scoped to the logged-in distributor.
 
 ## How it works
@@ -34,7 +32,7 @@ Run-out date = last refill + cycle length. Status thresholds: overdue below 0 da
 The route order comes from the public OSRM `trip` API (a road-network solver). The "distance saved" figure compares the OSRM order against visiting households in urgency order, using Haversine straight-line distance for both.
 
 **AI briefing (`server/services/briefing.js`, `ai.js`)**
-The prediction engine computes each household's status. That JSON goes to Groq (Llama 3.3 70B by default), which writes the briefing. Responses are cached per distributor by a hash of the input, so the same data never triggers a second API call.
+The prediction engine computes each household's status. That JSON goes to Groq (`openai/gpt-oss-120b` by default, configurable with `GROQ_MODEL`), which writes the briefing. Responses are cached per distributor by a hash of the input, so the same data never triggers a second API call.
 
 ## Tech stack
 
@@ -45,7 +43,7 @@ The prediction engine computes each household's status. That JSON goes to Groq (
 | Database | MongoDB |
 | Auth | JWT, bcryptjs, cookie-parser |
 | Jobs | node-cron |
-| Integrations | OSRM (routing), Groq (AI briefing), Brevo (email), Cloudinary |
+| Integrations | OSRM (routing), Groq (AI briefing), Brevo (email) |
 | Testing | Node's built-in test runner |
 
 ## Project structure
@@ -74,7 +72,7 @@ GasQueue/
 
 - Node.js 18+
 - A MongoDB database (local or Atlas)
-- Optional: Groq, Brevo and Cloudinary keys (the app runs without them, minus AI briefing and email)
+- Optional: Groq and Brevo keys (the app runs without them, minus AI briefing and email)
 
 ### 1. Clone
 
@@ -101,13 +99,10 @@ JWT_SECRET=a_long_random_string
 
 # Optional
 GROQ_API_KEY=
-GROQ_MODEL=llama-3.3-70b-versatile
+GROQ_MODEL=openai/gpt-oss-120b
 BREVO_API_KEY=
 MAIL_FROM=
 MAIL_FROM_NAME=GasQueue
-CLOUDINARY_CLOUD_NAME=
-CLOUDINARY_API_KEY=
-CLOUDINARY_API_SECRET=
 OSRM_URL=https://router.project-osrm.org
 ```
 
@@ -131,7 +126,8 @@ The app runs on `http://localhost:5173`. To point it at a deployed API, set `VIT
 
 1. Register a distributor account.
 2. Open **Settings** and set your depot location and stock.
-3. Add households in **Households** and log their refills.
+3. Add households in **Households** with their past refill dates.
+4. When an order is confirmed, click **Mark refill today**, then **Mark as refilled** after delivery.
 
 ## API overview
 
@@ -142,11 +138,12 @@ All routes except `auth` and `defaults` require a logged-in distributor.
 | POST | `/api/auth/register`, `/login`, `/logout` | Account and session |
 | GET | `/api/auth/me`, `/session` | Current distributor |
 | GET | `/api/defaults` | Default refill cycles per cylinder type |
-| GET / POST | `/api/households` | List (with filters) and create |
-| GET / PUT / DELETE | `/api/households/:id` | Read, update, remove |
-| POST | `/api/households/:id/refills` | Log a refill |
+| GET / POST | `/api/households` | List (most urgent first) and create |
+| DELETE | `/api/households/:id` | Remove a household |
 | GET | `/api/households/summary` | Status counts |
-| POST | `/api/route/plan` | Plan a delivery route for selected households |
+| POST / DELETE | `/api/households/:id/plan-refill` | Mark or cancel today's delivery |
+| POST | `/api/households/:id/refills` | Record the refill once delivered |
+| POST | `/api/route/plan` | Plan a delivery route for the given households |
 | GET | `/api/alerts` | List alerts |
 | PATCH | `/api/alerts/:id/read` | Mark an alert read |
 | POST | `/api/alerts/run-now` | Run the alert check manually |
@@ -165,8 +162,8 @@ Covers the prediction engine, routing maths, stock planning and briefing input.
 
 ## Roadmap
 
+- Edit household details
 - Customer-facing portal for refill requests
-- Proof-of-delivery photos (Cloudinary)
 - Capacity-aware multi-trip routing
 
 ## Author
