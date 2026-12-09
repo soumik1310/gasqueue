@@ -7,240 +7,141 @@ import { sendRefillEmail } from "../services/email.js";
 
 const router = express.Router();
 
-const STATUS_FILTERS = {
-  overdue: "Overdue",
-  urgent: "Urgent",
-  "due-soon": "Due Soon",
-  safe: "Safe",
-  "no-data": "No data",
+const EDITABLE = ["name", "area", "email", "people", "cylinderType", "location", "expectedCycleDays", "alertLeadDays"];
+
+// calendar date in India (IST = UTC+5:30), as "YYYY-MM-DD"
+const istDay = (d) => new Date(new Date(d).getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+const todayIST = () => istDay(Date.now());
+const refilledToday = (h) => h.refills.some((r) => istDay(r.date) === todayIST());
+
+const own = (req) => ({ _id: req.params.id, supplier: req.supplierId });
+const notFound = (res) => res.status(404).json({ message: "Household not found" });
+
+// plannedToday   = marked for today's delivery, refill not recorded yet
+// deliveredToday = marked for today's delivery AND the refill is recorded
+// (a plan made on an earlier day has expired, so it counts as neither)
+const withPrediction = (h) => {
+  const planned = h.deliveryPlannedFor === todayIST();
+  const done = refilledToday(h);
+  return {
+    ...h.toObject(),
+    prediction: predictRunout(h),
+    plannedToday: planned && !done,
+    deliveredToday: planned && done,
+  };
 };
 
-const EDITABLE = [
-  "name",
-  "area",
-  "email",
-  "people",
-  "cylinderType",
-  "location",
-  "expectedCycleDays",
-  "alertLeadDays",
-];
+// a bad id is rejected before any route runs
+router.param("id", (req, res, next, id) =>
+  mongoose.isValidObjectId(id) ? next() : res.status(400).json({ message: "Invalid household id" })
+);
 
-// preparing the data which the emailing functionality gonna use
-const notifyRefill = async (household, supplierId, date) => {
-  try {
-    const supplier = await Supplier.findById(supplierId).select("name settings.phone");
-    await sendRefillEmail({
-      household,
-      supplier,
-      date,
-      nextRunout: predictRunout(household).runoutDate,
-    });
-  } catch (err) {
-    console.error("Refill email failed:", err.message);
-  }
-};
-
-const withPrediction = (household) => ({
-  ...household.toObject(),
-  prediction: predictRunout(household),
-});
-
-const sortKey = (h) => h.prediction.daysLeft ?? Number.MAX_SAFE_INTEGER;
-
-const pick = (obj, keys) => {//choose whats there in the req.body from the list of editables only
-  const result = {};
-  for (const k of keys) {
-    if (obj[k] !== undefined) {
-      result[k] = obj[k];
-    }
-  }
-  return result;
-};
-const checkId = (req, res, next) => {
-  if (!mongoose.isValidObjectId(req.params.id)) {
-    return res.status(400).json({ message: "Invalid household id" });
-  }
-  next();
-};
-
-const handleError = (err, res) => {
-  if (err.name === "ValidationError") {
-    return res.status(400).json({ message: err.message });
-  }
-  res.status(500).json({ message: "Server error" });
-};
-
-// GET /api/households?status=urgent gets the house with their status in ascending order
+// GET /api/households  -> everyone, most urgent first
 router.get("/", async (req, res) => {
-  try {
-    let wanted;
-    if (req.query.status) {
-      wanted = STATUS_FILTERS[req.query.status];
-      if (!wanted) {
-        return res.status(400).json({
-          message: `Invalid status. Use one of: ${Object.keys(STATUS_FILTERS).join(", ")}`,
-        });
-      }
-    }
-
-    const households = await Household.find({ supplier: req.supplierId });
-    let result = households.map(withPrediction);
-
-    if (wanted) {
-      result = result.filter((h) => h.prediction.status === wanted);
-    }
-    result.sort((a, b) => {
-      const aDays = a.prediction.daysLeft ?? Number.MAX_SAFE_INTEGER;
-      const bDays = b.prediction.daysLeft ?? Number.MAX_SAFE_INTEGER;
-      return aDays - bDays;
-    });
-    res.json(result);
-  } catch (err) {
-    handleError(err, res);
-  }
+  const households = await Household.find({ supplier: req.supplierId });
+  const days = (h) => h.prediction.daysLeft ?? Number.MAX_SAFE_INTEGER;
+  res.json(households.map(withPrediction).sort((a, b) => days(a) - days(b)));
 });
 
-// GET /api/households/summary  (must stay above /:id)
+// GET /api/households/summary  (must stay above /:id routes)
 router.get("/summary", async (req, res) => {
-  try {
-    const households = await Household.find({ supplier: req.supplierId });
+  const households = await Household.find({ supplier: req.supplierId });
+  const c = { Overdue: 0, Urgent: 0, "Due Soon": 0, Safe: 0, "No data": 0 };
+  households.forEach((h) => c[predictRunout(h).status]++);
 
-    const keys = {
-      Overdue: "overdue",
-      Urgent: "urgent",
-      "Due Soon": "dueSoon",
-      Safe: "safe",
-      "No data": "noData",
-    };
-    const counts = { overdue: 0, urgent: 0, dueSoon: 0, safe: 0, noData: 0 };
-
-    for (const h of households) {
-      counts[keys[predictRunout(h).status]]++;
-    }
-
-    res.json({
-      total: households.length,
-      ...counts,
-      actionNeeded: counts.overdue + counts.urgent + counts.dueSoon,
-    });
-  } catch (err) {
-    handleError(err, res);
-  }
+  res.json({
+    total: households.length,
+    overdue: c.Overdue,
+    urgent: c.Urgent,
+    dueSoon: c["Due Soon"],
+    safe: c.Safe,
+    noData: c["No data"],
+    actionNeeded: c.Overdue + c.Urgent + c["Due Soon"],
+  });
 });
 
-// POST /api/households
+// POST /api/households  (past refill dates are optional, e.g. ["2026-08-18", "2026-10-01"])
 router.post("/", async (req, res) => {
-  try {
-    const data = pick(req.body, EDITABLE);//keeeps only the whitelisted datas 
+  const data = Object.fromEntries(EDITABLE.filter((k) => req.body[k] !== undefined).map((k) => [k, req.body[k]]));
+  const refills = Array.isArray(req.body.refills) ? req.body.refills.map((date) => ({ date })) : [];
 
-    // optional: past refill dates sent as strings, e.g. ["2026-08-18", "2026-10-01"]
-    const rawDates = Array.isArray(req.body.refills) ? req.body.refills : [];
-    const refills = rawDates.map((d) => ({ date: new Date(d) }));
-
-    if (refills.some((r) => isNaN(r.date))) {
-      return res.status(400).json({ message: "Invalid refill date" });
-    }
-
-    const household = await Household.create({
-      ...data,
-      refills,
-      supplier: req.supplierId,
-    });
-    res.status(201).json(household);
-  } catch (err) {
-    handleError(err, res);
-  }
-});
-
-// GET /api/households/:id
-router.get("/:id", checkId, async (req, res) => {
-  try {
-    const household = await Household.findOne({
-      _id: req.params.id,
-      supplier: req.supplierId,
-    });
-    if (!household) {
-      return res.status(404).json({ message: "Household not found" });
-    }
-    res.json(withPrediction(household));
-  } catch (err) {
-    handleError(err, res);
-  }
-});
-
-// PUT /api/households/:id
-router.put("/:id", checkId, async (req, res) => {
-  try {
-    const household = await Household.findOneAndUpdate(
-      { _id: req.params.id, supplier: req.supplierId },
-      { $set: pick(req.body, EDITABLE) },
-      { returnDocument: "after", runValidators: true }
-    );
-    if (!household) {
-      return res.status(404).json({ message: "Household not found" });
-    }
-    res.json(household);
-  } catch (err) {
-    handleError(err, res);
-  }
+  const household = await Household.create({ ...data, refills, supplier: req.supplierId });
+  res.status(201).json(household);
 });
 
 // DELETE /api/households/:id
-router.delete("/:id", checkId, async (req, res) => {
-  try {
-    const household = await Household.findOneAndDelete({
-      _id: req.params.id,
-      supplier: req.supplierId,
-    });
-    if (!household) {
-      return res.status(404).json({ message: "Household not found" });
-    }
-    res.json({ message: "Household deleted" });
-  } catch (err) {
-    handleError(err, res);
-  }
+router.delete("/:id", async (req, res) => {
+  const household = await Household.findOneAndDelete(own(req));
+  if (!household) return notFound(res);
+  res.json({ message: "Household deleted" });
 });
 
-// POST /api/households/:id/refills-its when the supplier logs in for the refil when it does it sets the date to the proper format then check if the refil date is not today if its then 409 otherwise push the refil date to households.refills so that it goes to the refil history and then alerted for cycle as false as in ALERT.js we take those who has  it set to false right
-router.post("/:id/refills", checkId, async (req, res) => {
-  try {
-    const date = req.body.date ? new Date(req.body.date) : new Date();
-
-    if (isNaN(date)) {
-      return res.status(400).json({ message: "Invalid date" });
-    }
-    if (date > new Date()) {
-      return res.status(400).json({ message: "Refill date can't be in the future" });
-    }
-
-    const household = await Household.findOne({
-      _id: req.params.id,
-      supplier: req.supplierId,
-    });
-    if (!household) {
-      return res.status(404).json({ message: "Household not found" });
-    }
-
-    const day = date.toISOString().slice(0, 10);
-    const duplicate = household.refills.some(
-      (r) => r.date.toISOString().slice(0, 10) === day
-    );
-    if (duplicate) {
-      return res.status(409).json({ message: "A refill is already logged for that date" });
-    }
-
-    household.refills.push({ date });
-    household.alertedForCycle = false; // a new cycle starts, so alerts can fire again
-    await household.save();
-
-    // tell the customer, if we have their email (runs in the background)
-    if (household.email) notifyRefill(household, req.supplierId, date);
-
-    res.status(201).json(household);
-  } catch (err) {
-    handleError(err, res);
+// POST /api/households/:id/plan-refill
+// Step 1: the order is confirmed and the cylinder goes out today. This puts the house on today's
+// route. Nothing is added to the refill history yet, so the prediction is not touched.
+router.post("/:id/plan-refill", async (req, res) => {
+  const household = await Household.findOne(own(req));
+  if (!household) return notFound(res);
+  if (refilledToday(household)) {
+    return res.status(409).json({ message: "This household is already refilled today" });
   }
+
+  household.deliveryPlannedFor = todayIST();
+  await household.save();
+  res.json(withPrediction(household));
+});
+
+// DELETE /api/households/:id/plan-refill  -> delivery fell through, back in the queue
+router.delete("/:id/plan-refill", async (req, res) => {
+  const household = await Household.findOneAndUpdate(
+    own(req),
+    { $unset: { deliveryPlannedFor: "" } },
+    { returnDocument: "after" }
+  );
+  if (!household) return notFound(res);
+  res.json(withPrediction(household));
+});
+
+// POST /api/households/:id/refills
+// Step 2: the cylinder was delivered. Saves today's refill (this is what the prediction learns from),
+// starts a new alert cycle, takes one cylinder off the stock and emails the customer.
+router.post("/:id/refills", async (req, res) => {
+  const household = await Household.findOne(own(req));
+  if (!household) return notFound(res);
+  if (refilledToday(household)) {
+    return res.status(409).json({ message: "A refill is already logged for today" });
+  }
+
+  const date = new Date();
+  household.refills.push({ date });
+  household.alertedForCycle = false; // a new cycle starts, so alerts can fire again
+  await household.save();
+
+  // one cylinder leaves the stock (only matches while stock is above 0, so it never goes negative)
+  const stock = household.cylinderType === "commercial_19kg" ? "settings.stockCommercial" : "settings.stockDomestic";
+  await Supplier.updateOne({ _id: req.supplierId, [stock]: { $gt: 0 } }, { $inc: { [stock]: -1 } }).catch((err) =>
+    console.error("Stock update failed:", err.message)
+  );
+
+  // tell the customer if we have their email (runs in the background, never blocks the refill)
+  if (household.email) {
+    Supplier.findById(req.supplierId)
+      .select("name settings.phone")
+      .then((supplier) =>
+        sendRefillEmail({ household, supplier, date, nextRunout: predictRunout(household).runoutDate })
+      )
+      .catch((err) => console.error("Refill email failed:", err.message));
+  }
+
+  res.status(201).json(household);
+});
+
+// every error thrown above ends up here (Express 5 forwards async errors automatically)
+router.use((err, req, res, next) => {
+  if (err.code === 11000) return res.status(409).json({ message: "A household with this name already exists" });
+  if (err.name === "ValidationError") return res.status(400).json({ message: err.message });
+  console.error("Households error:", err.message);
+  res.status(500).json({ message: "Server error" });
 });
 
 export default router;

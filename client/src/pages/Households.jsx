@@ -65,17 +65,30 @@ export default function Households() {
   const visible = shown.slice(start, start + PAGE_SIZE);
   const selected = shown.find((h) => h._id === selectedId) ?? visible[0] ?? null;
 
-  const logRefill = async (h) => {
+  // runs one server action for a household, then reloads the data
+  const act = async (h, request, failMessage) => {
     setBusyId(h._id);
     try {
-      await api.post(`/households/${h._id}/refills`, {});
+      await request();
       refresh();
     } catch (err) {
-      alert(err.response?.data?.message || "Could not log the refill");
+      alert(err.response?.data?.message || failMessage);
     } finally {
       setBusyId(null);
     }
   };
+
+  // step 1: order confirmed, cylinder goes out today (no refill logged yet)
+  const planRefill = (h) =>
+    act(h, () => api.post(`/households/${h._id}/plan-refill`), "Could not plan the refill");
+
+  // delivery fell through: back in the queue
+  const cancelPlan = (h) =>
+    act(h, () => api.delete(`/households/${h._id}/plan-refill`), "Could not cancel the delivery");
+
+  // step 2: the cylinder was delivered, so the refill is now recorded
+  const logRefill = (h) =>
+    act(h, () => api.post(`/households/${h._id}/refills`, {}), "Could not log the refill");
 
   const remove = async (h) => {
     if (!window.confirm(`Delete ${h.name}?`)) return;
@@ -190,7 +203,24 @@ export default function Households() {
                     className={selected && selected._id === h._id ? "sel" : ""}
                     onClick={() => setSelectedId(h._id)}
                   >
-                    <td className="strong">{h.name}</td>
+                    <td className="strong">
+                      {h.name}
+                      {h.plannedToday && (
+                        <span
+                          style={{
+                            marginLeft: 8,
+                            padding: "1px 6px",
+                            borderRadius: 6,
+                            background: "#eff6ff",
+                            color: "#1d4ed8",
+                            fontSize: 11,
+                            fontWeight: 600,
+                          }}
+                        >
+                          Out today
+                        </span>
+                      )}
+                    </td>
                     <td>{h.area || "-"}</td>
                     <td>
                       <Risk status={h.prediction.status} />
@@ -207,6 +237,8 @@ export default function Households() {
         <HouseholdDetail
           h={selected}
           busy={selected ? busyId === selected._id : false}
+          onPlan={planRefill}
+          onCancelPlan={cancelPlan}
           onLogRefill={logRefill}
           onDelete={remove}
         />

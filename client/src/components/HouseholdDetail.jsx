@@ -4,7 +4,7 @@ import Risk from "./Risk";
 import { formatDate, cycleLabel, gapsLabel } from "../utils";
 
 // The panel beside the household list: everything about one household
-export default function HouseholdDetail({ h, busy, onLogRefill, onDelete }) {
+export default function HouseholdDetail({ h, busy, onPlan, onCancelPlan, onLogRefill, onDelete }) {
   if (!h) {
     return (
       <aside className="card detail">
@@ -31,6 +31,17 @@ export default function HouseholdDetail({ h, busy, onLogRefill, onDelete }) {
       <div className="detail-loc">
         <Icon name="pin" size={16} /> {h.area || "No area"}
       </div>
+
+      {h.plannedToday && (
+        <div style={{ marginTop: 8, fontSize: 12, fontWeight: 600, color: "#1d4ed8" }}>
+          Out for delivery today
+        </div>
+      )}
+      {h.deliveredToday && (
+        <div style={{ marginTop: 8, fontSize: 12, fontWeight: 600, color: "#16a34a" }}>
+          ✓ Delivered today
+        </div>
+      )}
 
       <dl className="detail-rows">
         <div>
@@ -75,18 +86,39 @@ export default function HouseholdDetail({ h, busy, onLogRefill, onDelete }) {
       )}
 
       <div className="detail-actions">
-        <button
-          className="btn btn-dark"
-          disabled={busy}
-          title="Records a refill that has already been delivered, dated today"
-          onClick={() => onLogRefill(h)}
-        >
-          Mark as refilled
-        </button>
+        {h.plannedToday ? (
+          <button
+            className="btn btn-dark"
+            disabled={busy}
+            title="Records the refill once the cylinder has actually been delivered"
+            onClick={() => onLogRefill(h)}
+          >
+            Mark as refilled
+          </button>
+        ) : (
+          <button
+            className="btn btn-dark"
+            disabled={busy || h.deliveredToday}
+            title="Confirms the order and puts this house on today's route"
+            onClick={() => onPlan(h)}
+          >
+            {h.deliveredToday ? "Refilled today" : "Mark refill today"}
+          </button>
+        )}
         <Link className="btn" to={`/?focus=${h._id}`}>
           View on map
         </Link>
       </div>
+
+      {h.plannedToday && (
+        <p className="placeholder" style={{ marginTop: 8 }}>
+          Not delivered?{" "}
+          <button className="link-btn" disabled={busy} onClick={() => onCancelPlan(h)}>
+            Cancel delivery
+          </button>
+        </p>
+      )}
+
       <button className="link-danger" disabled={busy} onClick={() => onDelete(h)}>
         Delete household
       </button>

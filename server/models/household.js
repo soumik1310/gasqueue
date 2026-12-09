@@ -5,9 +5,6 @@ const refillSchema = new mongoose.Schema({
     type: Date,
     required: true,
   },
-  proofUrl: {
-    type: String, // Cloudinary photo, added in a later step
-  },
 });
 
 const householdSchema = new mongoose.Schema(
@@ -80,8 +77,20 @@ const householdSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+
+    // "2026-12-09" (IST) = the supplier marked this delivery for that day.
+    // It only counts while the date is today; after that it expires on its own.
+    deliveryPlannedFor: {
+      type: String,
+    },
   },
   { timestamps: true }
+);
+
+// one distributor can't have two households with the same name ("sharma" = "Sharma")
+householdSchema.index(
+  { supplier: 1, name: 1 },
+  { unique: true, collation: { locale: "en", strength: 2 } }
 );
 
 export default mongoose.model("Household", householdSchema);

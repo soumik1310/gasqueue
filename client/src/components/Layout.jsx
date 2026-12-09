@@ -37,7 +37,6 @@ export default function Layout() {
   const { pathname } = useLocation();
   const [settings, setSettings] = useState(null);
   const [version, setVersion] = useState(0);
-  const [online, setOnline] = useState(true);
   const [now, setNow] = useState(() => new Date());
 
   const loadSettings = useCallback(() => {
@@ -51,18 +50,9 @@ export default function Layout() {
     loadSettings();
   }, [loadSettings]);
 
-  // the "system online" light and the clock, checked every 30 seconds
+  // keeps the clock in the sidebar fresh (every 30 seconds)
   useEffect(() => {
-    const check = () =>
-      api
-        .get("/health")
-        .then(() => setOnline(true))
-        .catch(() => setOnline(false));
-    check();
-    const id = setInterval(() => {
-      setNow(new Date());
-      check();
-    }, 30000);
+    const id = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(id);
   }, []);
 
@@ -95,10 +85,6 @@ export default function Layout() {
         </nav>
 
         <div className="side-foot">
-          <div>
-            <span className={online ? "status-dot" : "status-dot off"} />
-            {online ? "System online" : "Server not reachable"}
-          </div>
           <div className="txt">{stamp(now)}</div>
           <div className="txt">
             <Link to="/about">About the data</Link>

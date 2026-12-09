@@ -4,23 +4,10 @@ import api from "../api";
 import Icon from "../components/Icons";
 import MapView from "../components/MapView";
 import Risk from "../components/Risk";
-import StopPicker from "../components/StopPicker";
 import { dueText } from "../due";
 import { formatDate, statusClass } from "../utils";
 
-const STORE = "gq-route-ids";
-
-// the houses picked for today, kept in the browser so the route is still there after a refresh
-const readIds = () => {
-  try {
-    return JSON.parse(localStorage.getItem(STORE)) ?? [];
-  } catch {
-    return [];
-  }
-};
-
-// same day format the server uses when it checks for a duplicate refill
-const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
+const MAX_STOPS = 30; // the server's limit per route
 
 function Stat({ label, value }) {
   return (
@@ -36,62 +23,49 @@ export default function RoutePage() {
   const [households, setHouseholds] = useState([]);
   const [route, setRoute] = useState(null);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [markingId, setMarkingId] = useState(null); // the stop being marked delivered
-  const [showPicker, setShowPicker] = useState(false);
 
-  // load the houses, and plan the saved choice again, on first render and whenever "version" changes
+  // The route is exactly the houses marked "Mark refill today" (plus the ones already delivered today).
+  // Loads on first render and again whenever "version" changes.
   useEffect(() => {
     let cancelled = false;
 
     api
       .get("/households")
-      .then((res) => {
-        if (!cancelled) setHouseholds(res.data);
-      })
-      .catch(() => {});
+      .then(async (res) => {
+        if (cancelled) return;
+        setHouseholds(res.data);
 
-    const ids = readIds();
-    if (ids.length > 0) {
-      api
-        .post("/route/plan", { ids })
-        .then((res) => {
-          if (cancelled) return;
-          setRoute(res.data);
+        const ids = res.data
+          .filter((h) => h.plannedToday || h.deliveredToday)
+          .slice(0, MAX_STOPS)
+          .map((h) => h._id);
+
+        if (ids.length === 0) {
+          setRoute(null);
           setError("");
-        })
-        .catch((err) => {
+          return;
+        }
+
+        try {
+          const plan = await api.post("/route/plan", { ids });
+          if (cancelled) return;
+          setRoute(plan.data);
+          setError("");
+        } catch (err) {
           if (cancelled) return;
           setRoute(null);
           setError(err.response?.data?.message || "Could not plan the route");
-        });
-    }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError("Could not load households");
+      });
 
     return () => {
       cancelled = true;
     };
   }, [version]);
-
-  const plan = async (ids) => {
-    setBusy(true);
-    setError("");
-    try {
-      const res = await api.post("/route/plan", { ids });
-      localStorage.setItem(STORE, JSON.stringify(ids));
-      setRoute(res.data);
-      setShowPicker(false);
-    } catch (err) {
-      setError(err.response?.data?.message || "Could not plan the route");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const clearRoute = () => {
-    localStorage.removeItem(STORE);
-    setRoute(null);
-    setError("");
-  };
 
   // the driver reached this house and the cylinder was refilled
   const markDelivered = async (stop) => {
@@ -106,13 +80,8 @@ export default function RoutePage() {
     }
   };
 
-  const needing = households.filter((h) => ["Overdue", "Urgent", "Due Soon"].includes(h.prediction.status));
-
-  // a stop is delivered when its household's last refill is today
-  const today = dayKey(new Date());
-  const doneIds = households
-    .filter((h) => h.prediction.lastRefill && dayKey(h.prediction.lastRefill) === today)
-    .map((h) => h._id);
+  // delivered = marked for today AND the refill is recorded (decided by the server)
+  const doneIds = households.filter((h) => h.deliveredToday).map((h) => h._id);
   const doneCount = route ? route.stops.filter((s) => doneIds.includes(s.id)).length : 0;
 
   return (
@@ -158,16 +127,6 @@ export default function RoutePage() {
         <section className="card">
           <div className="card-head">
             <div className="card-title">Route overview</div>
-            <div className="route-actions">
-              {route && (
-                <button className="link-btn" onClick={clearRoute}>
-                  Clear
-                </button>
-              )}
-              <button className="btn btn-dark" onClick={() => setShowPicker(true)}>
-                {route ? "Edit stops" : "Pick stops"}
-              </button>
-            </div>
           </div>
 
           {route ? (
@@ -184,8 +143,7 @@ export default function RoutePage() {
             </>
           ) : (
             <p className="muted">
-              {needing.length} house(s) need a refill. Pick the ones you want to deliver to today and the
-              best drive is planned for them.
+              Today&apos;s route is built from the houses you mark with &quot;Mark refill today&quot;.
             </p>
           )}
         </section>
@@ -207,7 +165,13 @@ export default function RoutePage() {
           )}
 
           {!route && !error && (
-            <div className="empty-route">No route planned yet. Use &quot;Pick stops&quot; to start.</div>
+            <div className="empty-route">
+              No houses marked for today.{" "}
+              <Link className="link" to="/households">
+                Go to Households
+              </Link>{" "}
+              and use &quot;Mark refill today&quot;.
+            </div>
           )}
 
           {route && (
@@ -261,17 +225,6 @@ export default function RoutePage() {
           )}
         </section>
       </div>
-
-      {showPicker && (
-        <StopPicker
-          households={households}
-          initial={readIds()}
-          busy={busy}
-          error={error}
-          onClose={() => setShowPicker(false)}
-          onPlan={plan}
-        />
-      )}
     </div>
   );
 }
